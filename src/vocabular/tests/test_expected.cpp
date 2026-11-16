@@ -500,3 +500,122 @@ TEST_CASE("operator! and explicit bool are instantiated")
   CHECK((!err));
   CHECK(!(static_cast<bool>(err)));
 }
+
+TEST_CASE("map with a void-returning function gives Expected<void, E>")
+{
+  int seen = 0;
+  Expected<int, std::string> ok(7);
+  auto a = ok.map([&](int x) { seen = x; });
+  static_assert(std::is_same_v<decltype(a), Expected<void, std::string>>);
+  CHECK(a.is_expect());
+  CHECK(seen == 7);
+
+  Expected<int, std::string> err(Unexpected, std::string("no"));
+  auto b = std::move(err).map([&](int) { seen = -1; });
+  CHECK(b.is_error());
+  CHECK(b.error() == "no");
+  CHECK(seen == 7);
+}
+
+TEST_CASE("Expected<void, E>: construction, copy, move")
+{
+  Expected<void, std::string> ok;
+  CHECK(ok.is_expect());
+  CHECK(!ok.is_error());
+  CHECK(static_cast<bool>(ok));
+  ok.value();
+  *ok;
+  ok.value_or_abort(&abort_hook);
+  CHECK(g_abort_hook_calls == 0);
+
+  Expected<void, std::string> ok_in_place(InPlace);
+  CHECK(ok_in_place.is_expect());
+
+  Expected<void, std::string> err(Unexpected, std::string("bad"));
+  CHECK(err.is_error());
+  CHECK(!err);
+  CHECK(err.error() == "bad");
+
+  Expected<void, std::string> err_default(Unexpected);
+  CHECK(err_default.is_error());
+  CHECK(err_default.error().empty());
+
+  Expected<void, Pair> err_in_place(InPlace, Unexpected, 1, 2);
+  CHECK(err_in_place.is_error());
+  CHECK(err_in_place.error().a == 1);
+  CHECK(err_in_place.error().b == 2);
+
+  // copy
+  Expected<void, std::string> err_copy(err);
+  CHECK(err_copy.is_error());
+  CHECK(err_copy.error() == "bad");
+  Expected<void, std::string> ok_copy(ok);
+  CHECK(ok_copy.is_expect());
+
+  // copy assignment: success <- error, error <- success
+  ok_copy = err;
+  CHECK(ok_copy.is_error());
+  CHECK(ok_copy.error() == "bad");
+  ok_copy = ok;
+  CHECK(ok_copy.is_expect());
+
+  // move
+  Expected<void, std::string> moved(std::move(err_copy));
+  CHECK(moved.is_error());
+  CHECK(moved.error() == "bad");
+  moved = Expected<void, std::string>();
+  CHECK(moved.is_expect());
+  moved = Expected<void, std::string>(Unexpected, std::string("again"));
+  CHECK(moved.error() == "again");
+
+  // move-only error
+  Expected<void, MoveOnly> mo(Unexpected, MoveOnly(5));
+  Expected<void, MoveOnly> mo2(std::move(mo));
+  CHECK(mo2.error().v == 5);
+  MoveOnly taken = std::move(mo2).error();
+  CHECK(taken.v == 5);
+}
+
+TEST_CASE("Expected<void, E>: or_else, and_then, map")
+{
+  const Expected<void, std::string> ok;
+  const Expected<void, std::string> err(Unexpected, std::string("no"));
+
+  // or_else
+  auto a = ok.or_else([](const std::string&)
+                      { return Expected<void, int>(Unexpected, 1); });
+  CHECK(a.is_expect());
+  auto b = err.or_else([](const std::string& e)
+                       { return Expected<void, int>(Unexpected, (int)e.size()); });
+  CHECK(b.is_error());
+  CHECK(b.error() == 2);
+  auto b2 = Expected<void, std::string>(Unexpected, std::string("xyz"))
+                .or_else([](std::string&& e)
+                         { return Expected<void, int>(Unexpected, (int)e.size()); });
+  CHECK(b2.error() == 3);
+
+  // and_then
+  auto c = ok.and_then([] { return Expected<int, std::string>(4); });
+  CHECK(c.is_expect());
+  CHECK(*c == 4);
+  auto d = err.and_then([] { return Expected<int, std::string>(4); });
+  CHECK(d.is_error());
+  CHECK(d.error() == "no");
+
+  // map
+  auto e = ok.map([] { return 9; });
+  static_assert(std::is_same_v<decltype(e), Expected<int, std::string>>);
+  CHECK(*e == 9);
+  auto f = err.map([] { return 9; });
+  CHECK(f.error() == "no");
+
+  int calls = 0;
+  auto g    = Expected<void, std::string>().map([&] { ++calls; });
+  static_assert(std::is_same_v<decltype(g), Expected<void, std::string>>);
+  CHECK(g.is_expect());
+  CHECK(calls == 1);
+  auto h = Expected<void, std::string>(Unexpected, std::string("no"))
+               .map([&] { ++calls; });
+  CHECK(h.is_error());
+  CHECK(calls == 1);
+}
