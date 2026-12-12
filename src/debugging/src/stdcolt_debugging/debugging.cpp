@@ -14,6 +14,7 @@
 #elif defined(__APPLE__)
   #include <sys/types.h>
   #include <sys/sysctl.h>
+  #include <unistd.h>
 #elif defined(__linux__)
   #include <cstring>
   #include <cstdio>
